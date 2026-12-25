@@ -38,7 +38,7 @@ The programs are not signed with a paid certificate, so the system warns you the
 `SHA256SUMS.txt` in each release lists the checksums of the files.
 
 > [!NOTE]
-> The app is developed and used on Windows. The Linux and macOS versions are built and tested automatically, but have had little use on real machines. Please [open an issue](https://github.com/JannickDEV/iso-manager/issues) if something does not work.
+> The app is developed and used on Windows. The Linux and macOS versions are built and tested automatically, but have not been tried on real machines and USB drives yet. Please [open an issue](https://github.com/JannickDEV/iso-manager/issues) if something does not work.
 
 ## Use
 
