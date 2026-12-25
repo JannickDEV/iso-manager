@@ -7,12 +7,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use eframe::egui;
-use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 
 use crate::catalog::{self, Category, ManualRelease, PRODUCTS, Product, Release, Source};
 use crate::drive::{self, Drive, Image, gb};
 use crate::job::{self, CANCELLED, Input, Job, Progress, RESERVE};
 use crate::net::{Http, Res};
+use crate::platform::KeepAwake;
 use crate::recommend::{self, Candidate, Present};
 use crate::scrape::{self, Lookup, Online};
 use crate::search::{self, Index, Origin};
@@ -124,7 +124,7 @@ impl App {
         let mut app = Self {
             ctx,
             http: Http::new(),
-            // Forward slashes would end up in displayed and saved paths.
+            // On Windows, forward slashes would end up in displayed and saved paths.
             folder: folder.map(|f| f.components().collect()),
             drives: Vec::new(),
             drive: None,
@@ -165,7 +165,7 @@ impl App {
     pub fn find_drives(&mut self) {
         self.drives = drive::usb_drives();
         if let Some(folder) = &self.folder {
-            let on = folder.ancestors().last().and_then(drive::volume);
+            let on = drive::volume(folder);
             let file_system = on.map(|v| v.file_system).unwrap_or_default();
             self.drives.insert(0, Drive { root: folder.clone(), label: String::new(), file_system });
         }
@@ -487,8 +487,7 @@ impl App {
         let (http, send, ctx) = (self.http.clone(), self.send.clone(), self.ctx.clone());
         let (keep_old, connections) = (self.keep_old, self.connections);
         std::thread::spawn(move || {
-            // Keep the PC awake during long downloads.
-            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+            let awake = KeepAwake::new();
             for (index, job) in jobs.iter().enumerate() {
                 let progress = Arc::new(Progress::default());
                 let _ = send.send(Message::Started { index, progress: progress.clone() });
@@ -500,7 +499,7 @@ impl App {
                     break;
                 }
             }
-            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+            drop(awake);
             let _ = send.send(Message::AllDone);
             ctx.request_repaint();
         });
@@ -510,8 +509,8 @@ impl App {
 
     fn ask_for_file(title: &str) -> Option<PathBuf> {
         let mut dialog = rfd::FileDialog::new().set_title(title).add_filter("Disc images", &["iso", "img"]);
-        if let Some(home) = std::env::var_os("USERPROFILE") {
-            dialog = dialog.set_directory(PathBuf::from(home).join("Downloads"));
+        if let Some(home) = std::env::home_dir() {
+            dialog = dialog.set_directory(home.join("Downloads"));
         }
         dialog.pick_file()
     }

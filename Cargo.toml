@@ -2,9 +2,15 @@
 name = "iso-manager"
 version = "0.2.0"
 edition = "2024"
+description = "Updates the ISO images on a USB drive, suggests new ones and finds others"
+authors = ["JannickDEV"]
+license = "MIT"
+repository = "https://github.com/JannickDEV/iso-manager"
+readme = "README.md"
+publish = false
 
 [dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 open = "5.4.5"
 regex = "1.13.2"
 rfd = "0.18.0"
@@ -12,11 +18,31 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
 ureq = { version = "3.6.0", default-features = false, features = ["native-tls"] }
+wry = { version = "0.58.2", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Diagnostics_Debug", "Win32_Security", "Win32_System_Power"] }
-wry = { version = "0.58.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Turns on the web view and X11 support that the other systems do not need.
+wry = { version = "0.58.2", default-features = false, features = ["os-webview", "x11"] }
 
 [profile.release]
 strip = true
 lto = "thin"
+
+[package.metadata.deb]
+maintainer = "JannickDEV <211101254+JannickDEV@users.noreply.github.com>"
+section = "utils"
+depends = "$auto, fontconfig, xdg-utils"
+assets = [
+    ["target/release/iso-manager", "usr/bin/", "755"],
+    ["packaging/iso-manager.desktop", "usr/share/applications/", "644"],
+    ["packaging/icon.png", "usr/share/icons/hicolor/512x512/apps/iso-manager.png", "644"],
+    ["README.md", "usr/share/doc/iso-manager/", "644"],
+]

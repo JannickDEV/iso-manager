@@ -4,34 +4,30 @@
 //! event loop. It reports to the parent on stdout, one line per event:
 //! `start <bytes>`, `progress <bytes>`, `blocked <name>`, `done` or `error <text>`.
 //! The parent cancels by closing the child's stdin.
-use std::cell::RefCell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::WindowBuilder;
-use webview2_com::Microsoft::Web::WebView2::Win32::*;
-use webview2_com::{
-    BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler, take_pwstr,
-};
-use windows::core::{HSTRING, Interface, PWSTR};
-use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 use crate::drive::gb;
 use crate::job::{CANCELLED, Progress, RESERVE};
 use crate::net::Res;
 
-/// The library's defaults, plus downloads over several connections where the server allows it.
-const BROWSER_ARGS: &str =
-    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=ParallelDownloading";
+#[cfg(windows)]
+#[path = "browser/windows.rs"]
+mod system;
+#[cfg(unix)]
+#[path = "browser/unix.rs"]
+mod system;
 
 pub const ARG: &str = "--download-window";
 
@@ -131,7 +127,7 @@ pub fn run_if_requested() -> bool {
     }
     let text = |a: Option<std::ffi::OsString>| a.map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
     let (url, file) = (text(args.next()), text(args.next()));
-    // WebView2 rejects forward slashes; collecting the components yields plain backslashes.
+    // On Windows, WebView2 rejects forward slashes; collecting the components yields plain backslashes.
     let target: PathBuf = Path::new(&args.next().unwrap_or_default()).components().collect();
     if let Err(e) = window(&url, &file, &target) {
         say(&format!("error Cannot show the download window: {e}"));
@@ -150,33 +146,25 @@ fn window(url: &str, file: &str, target: &Path) -> Result<(), Box<dyn std::error
         .build(&events)?;
 
     // Remembering the profile means the human check may be needed less often.
-    let profile = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("iso-manager"));
-    let mut context = WebContext::new(profile);
+    let mut context = WebContext::new(system::profile());
+    let downloads = system::Downloads::new(file, target, &proxy);
     let popup = proxy.clone();
     let site = host(url).to_owned();
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_url(url)
-        .with_additional_browser_args(BROWSER_ARGS)
         // Links within the site stay in this window. Other popups are mostly advertising, but some
         // hosts also start the real download that way, so they load out of sight.
         .with_new_window_req_handler(move |link, _| {
             let same_site = host(&link) == site || host(&link).ends_with(&format!(".{site}"));
             let _ = popup.send_event(if same_site { Signal::Open(link) } else { Signal::OpenHidden(link) });
             NewWindowResponse::Deny
-        })
-        .build(&window)?;
+        });
+    let view = downloads.build(view, &window)?;
     let hidden_window = WindowBuilder::new().with_visible(false).build(&events)?;
     let hidden_view = WebViewBuilder::new_with_web_context(&mut context)
         .with_url("about:blank")
-        .with_additional_browser_args(BROWSER_ARGS)
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .build(&hidden_window)?;
-    unsafe { hidden_view.webview().cast::<ICoreWebView2_8>()?.SetIsMuted(true)? };
-
-    let running: Running = Rc::default();
-    for view in [&view, &hidden_view] {
-        accept_download(&view.webview(), file, target, &running, &proxy)?;
-    }
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny);
+    let hidden_view = downloads.build_hidden(hidden_view, &hidden_window)?;
 
     // The parent closes our stdin to cancel; the same happens if it crashes.
     let cancel = proxy.clone();
@@ -199,87 +187,16 @@ fn window(url: &str, file: &str, target: &Path) -> Result<(), Box<dyn std::error
                 let _ = hidden_view.load_url(&link);
             }
             Event::UserEvent(Signal::Cancel) | Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                if let Some(operation) = running.borrow().as_ref() {
-                    let _ = unsafe { operation.Cancel() };
-                }
+                downloads.cancel();
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(Signal::Exit) => *flow = ControlFlow::Exit,
             _ => {}
         }
     });
+    drop((view, hidden_view));
+    downloads.clean_up();
     Ok(())
-}
-
-type Running = Rc<RefCell<Option<ICoreWebView2DownloadOperation>>>;
-
-/// Saves `file` as `target` and refuses every other download.
-fn accept_download(
-    view: &ICoreWebView2,
-    file: &str,
-    target: &Path,
-    running: &Running,
-    proxy: &EventLoopProxy<Signal>,
-) -> windows::core::Result<()> {
-    let (file, target, running, proxy) = (file.to_owned(), HSTRING::from(target), running.clone(), proxy.clone());
-    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-        let Some(args) = args else { return Ok(()) };
-        unsafe {
-            let mut path = PWSTR::null();
-            args.ResultFilePath(&mut path)?;
-            let name = crate::drive::file_name(Path::new(&take_pwstr(path)));
-            args.SetHandled(true)?;
-            if running.borrow().is_some() || !same_file(&name, &file) {
-                args.SetCancel(true)?;
-                say(&format!("blocked {name}"));
-                let _ = proxy.send_event(Signal::Blocked(name));
-                return Ok(());
-            }
-            args.SetResultFilePath(&target)?;
-            let operation = args.DownloadOperation()?;
-            let mut total = 0i64;
-            operation.TotalBytesToReceive(&mut total)?;
-            watch(&operation, proxy.clone())?;
-            *running.borrow_mut() = Some(operation);
-            say(&format!("start {}", total.max(0)));
-            let _ = proxy.send_event(Signal::Hide);
-        }
-        Ok(())
-    }));
-    let mut token = 0;
-    unsafe { view.cast::<ICoreWebView2_4>()?.add_DownloadStarting(&handler, &mut token) }
-}
-
-fn watch(operation: &ICoreWebView2DownloadOperation, proxy: EventLoopProxy<Signal>) -> windows::core::Result<()> {
-    let received = BytesReceivedChangedEventHandler::create(Box::new(|operation, _| {
-        if let Some(operation) = operation {
-            let mut bytes = 0i64;
-            unsafe { operation.BytesReceived(&mut bytes)? };
-            say(&format!("progress {bytes}"));
-        }
-        Ok(())
-    }));
-    let state = StateChangedEventHandler::create(Box::new(move |operation, _| {
-        let Some(operation) = operation else { return Ok(()) };
-        let mut state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;
-        unsafe { operation.State(&mut state)? };
-        if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-            say("done");
-        } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
-            let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;
-            unsafe { operation.InterruptReason(&mut reason)? };
-            say(&format!("error The download was interrupted (code {})", reason.0));
-        } else {
-            return Ok(());
-        }
-        let _ = proxy.send_event(Signal::Exit);
-        Ok(())
-    }));
-    let mut token = 0;
-    unsafe {
-        operation.add_BytesReceivedChanged(&received, &mut token)?;
-        operation.add_StateChanged(&state, &mut token)
-    }
 }
 
 fn host(url: &str) -> &str {

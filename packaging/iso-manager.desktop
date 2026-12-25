@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ISO Manager
+Comment=Update and find ISO images for a USB drive
+Exec=iso-manager
+Icon=iso-manager
+Categories=System;Utility;
+Keywords=Ventoy;ISO;USB;

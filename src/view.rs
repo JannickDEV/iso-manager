@@ -10,6 +10,7 @@ use crate::catalog::{self, Source};
 use crate::drive::{self, Drive, gb};
 use crate::job::{Input, Job, RESERVE};
 use crate::net::Res;
+use crate::platform;
 use crate::search::Origin;
 use crate::theme::{palette, semibold};
 
@@ -134,7 +135,15 @@ impl App {
             }
         }
         if self.drive.is_none() {
-            return message(ui, "Plug in your USB drive", "Then press \"Check again\".");
+            return message(
+                ui,
+                "Plug in your USB drive",
+                if cfg!(target_os = "linux") {
+                    "Open it in your file manager so it gets mounted, then press \"Check again\"."
+                } else {
+                    "Then press \"Check again\"."
+                },
+            );
         }
         match self.tab {
             Tab::Drive => self.drive_tab(ui),
@@ -208,8 +217,8 @@ impl App {
         let tick_box = has_box.then_some((&mut entry.selected, idle, can_tick));
         row(ui, width, tick_box, &line, MENU, |ui| {
             ui.menu_button("...", |ui| {
-                if ui.button("Show in Explorer").clicked() {
-                    let _ = std::process::Command::new("explorer").arg("/select,").arg(&path).spawn();
+                if ui.button(platform::SHOW_FILE).clicked() {
+                    platform::show_file(&path);
                 }
                 delete = ui.add_enabled(idle, Button::new("Delete from drive")).clicked();
             });
@@ -502,13 +511,18 @@ impl App {
         } else if run.progress.finishing.load(Relaxed) {
             "Verifying and writing the last data to the drive ...".to_owned()
         } else {
-            let mut text = format!("{} of {}", gb(done), gb(total));
+            // Not every browser engine announces the size.
+            let mut text =
+                if total > 0 { format!("{} of {}", gb(done), gb(total)) } else { format!("{} downloaded", gb(done)) };
             if let (Some(a), Some(b)) = (run.samples.first(), run.samples.last())
                 && b.1 > a.1
             {
                 let speed = (b.1 - a.1) as f64 / (b.0 - a.0).as_secs_f64();
                 let left = (total.saturating_sub(done) as f64 / speed) as u64;
-                text += &format!(", {:.1} MB/s, {} left", speed / 1e6, duration(left));
+                text += &format!(", {:.1} MB/s", speed / 1e6);
+                if total > 0 {
+                    text += &format!(", {} left", duration(left));
+                }
             }
             match run.progress.connections.load(Relaxed) {
                 0 | 1 => {}

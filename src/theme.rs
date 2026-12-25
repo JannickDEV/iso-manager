@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme, Visuals,
+    self, Color32, CornerRadius, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme, Visuals,
 };
 
 pub struct Palette {
@@ -52,16 +52,15 @@ pub fn semibold(size: f32) -> FontId {
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let fallback = fonts.families[&FontFamily::Proportional].clone();
-    let windows = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    let mut load = |name: &str, file: &str| {
+    let mut load = |name: &str, semibold: bool| {
         let mut family = fallback.clone();
-        if let Ok(bytes) = std::fs::read(format!(r"{windows}\Fonts\{file}")) {
-            fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_owned(bytes)));
+        if let Some(font) = crate::platform::font(semibold) {
+            fonts.font_data.insert(name.to_owned(), Arc::new(font));
             family.insert(0, name.to_owned());
         }
         family
     };
-    let (regular, bold) = (load("segoe", "segoeui.ttf"), load("segoe-semibold", "seguisb.ttf"));
+    let (regular, bold) = (load("system", false), load("system-semibold", true));
     fonts.families.insert(FontFamily::Proportional, regular);
     fonts.families.insert(FontFamily::Name("semibold".into()), bold);
     ctx.set_fonts(fonts);

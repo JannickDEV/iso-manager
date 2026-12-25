@@ -284,7 +284,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn folder(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("iso-updater-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("iso-manager-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

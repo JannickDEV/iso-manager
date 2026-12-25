@@ -7,6 +7,7 @@ mod drive;
 mod fetch;
 mod job;
 mod net;
+mod platform;
 mod recommend;
 mod scrape;
 mod search;
@@ -25,6 +26,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([900.0, 760.0])
             .with_min_inner_size([680.0, 480.0])
+            .with_app_id("iso-manager")
             .with_icon(theme::icon()),
         ..Default::default()
     };
