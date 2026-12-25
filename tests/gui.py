@@ -104,7 +104,7 @@ def check_start(program, screenshot):
         image[0x8028:0x8048] = b"alpine-standard 3.20.1 x86_64".ljust(32)
         with open(os.path.join(folder, "Test image.iso"), "wb") as file:
             file.write(image)
-        window = subprocess.Popen([program, folder])
+        window = subprocess.Popen([program, folder], stderr=subprocess.PIPE, text=True, errors="replace")
         time.sleep(15)
         running = window.poll() is None
         if screenshot:
@@ -112,8 +112,15 @@ def check_start(program, screenshot):
             if tool:
                 subprocess.run([*tool, screenshot], check=False)
         window.kill()
-        window.wait()
-    print("ok  " if running else "FAIL", "start", flush=True)
+        problem = window.communicate()[1].strip()
+    if running:
+        print("ok   start", flush=True)
+    elif "OpenGL" in problem or "glutin" in problem.lower():
+        # Virtual machines without a graphics driver, such as GitHub's Windows runners
+        print("skip start, no usable OpenGL here:", problem, flush=True)
+        return True
+    else:
+        print("FAIL start:", problem, flush=True)
     return running
 
 

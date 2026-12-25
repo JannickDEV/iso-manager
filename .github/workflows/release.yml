@@ -63,19 +63,19 @@ jobs:
         run: |
           cargo build --release --locked
           mkdir dist && cp target/release/iso-manager.exe dist/ISO-Manager-windows-x64.exe
-          python tests/gui.py dist/ISO-Manager-windows-x64.exe || echo "::warning::The window test failed"
+          python tests/gui.py dist/ISO-Manager-windows-x64.exe
 
       - name: Build for Linux
         if: runner.os == 'Linux'
         run: |
           cargo build --release --locked
+          xvfb-run -a dbus-run-session python3 tests/gui.py target/release/iso-manager screenshot.png
           cargo install cargo-deb --locked
           mkdir dist
           cargo deb --no-build --output dist/iso-manager-linux-x64.deb
           dpkg --info dist/iso-manager-linux-x64.deb
           tar -czf dist/iso-manager-linux-x64.tar.gz README.md LICENSE \
             -C "$PWD/packaging" iso-manager.desktop icon.png -C "$PWD/target/release" iso-manager
-          xvfb-run -a dbus-run-session python3 tests/gui.py target/release/iso-manager screenshot.png
 
       - name: Build for macOS
         if: runner.os == 'macOS'

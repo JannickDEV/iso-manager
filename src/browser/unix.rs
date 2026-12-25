@@ -119,8 +119,14 @@ fn report_size(target: PathBuf) {
 #[cfg(target_os = "linux")]
 fn attach(builder: WebViewBuilder, window: &Window) -> Result<WebView, Box<dyn Error>> {
     use tao::platform::unix::WindowExtUnix;
-    use wry::WebViewBuilderExtUnix;
-    Ok(builder.build_gtk(window.default_vbox().ok_or("the window has no content area")?)?)
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+    let view = builder.build_gtk(window.default_vbox().ok_or("the window has no content area")?)?;
+    // Some hosts start the download from a popup after a countdown, which WebKitGTK would block.
+    if let Some(settings) = view.webview().settings() {
+        settings.set_javascript_can_open_windows_automatically(true);
+    }
+    Ok(view)
 }
 
 #[cfg(target_os = "macos")]
